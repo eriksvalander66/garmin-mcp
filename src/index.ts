@@ -13,6 +13,7 @@ import { env } from "cloudflare:workers";
 import { SCOPE, handleAuthorize } from "./auth/authorize";
 import { SERVER_INFO, createServer } from "./mcp/server";
 import { handleDashboardApi } from "./dashboard";
+import projekt87Html from "./projekt87.html";
 const MCP_ROUTE = "/mcp";
 const DAY_S = 86_400;
 
@@ -29,6 +30,17 @@ const apiHandler = {
 const defaultHandler = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext) {
     const url = new URL(request.url);
+        if (url.pathname === "/projekt87" && request.method === "GET") {
+      if (!env.ACCESS_AUD || ctx.access?.aud !== env.ACCESS_AUD) {
+        return new Response("Access required", { status: 403 });
+      }
+      return new Response(projekt87Html, {
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-store",
+        },
+      });
+    }
     if (url.pathname === "/api/dashboard") {
   return handleDashboardApi(request, env, ctx);
 }
