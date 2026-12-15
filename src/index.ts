@@ -12,7 +12,7 @@ import { createMcpHandler } from "agents/mcp/server";
 import { env } from "cloudflare:workers";
 import { SCOPE, handleAuthorize } from "./auth/authorize";
 import { SERVER_INFO, createServer } from "./mcp/server";
-
+import { handleDashboardApi } from "./dashboard";
 const MCP_ROUTE = "/mcp";
 const DAY_S = 86_400;
 
@@ -29,6 +29,9 @@ const apiHandler = {
 const defaultHandler = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext) {
     const url = new URL(request.url);
+    if (url.pathname === "/api/dashboard") {
+  return handleDashboardApi(request, env, ctx);
+}
     if (url.pathname === "/authorize") return handleAuthorize(request, env, ctx);
     if (url.pathname === "/" && request.method === "GET") {
       return Response.json({
