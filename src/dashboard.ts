@@ -1,5 +1,5 @@
 import { GarminClient } from "./garmin/client";
-import { aggregate, summarizeDay } from "./mcp/summaries";
+import { aggregate, summarizeDay, summarizeSleep, activityTotals } from "./mcp/summaries";
 
 export async function handleDashboardApi(
   request: Request,
@@ -73,8 +73,77 @@ export async function handleDashboardApi(
 
     const daily = days.map(summarizeDay);
 
+    const series: Record<string, [string, number][]> = {};
+    const unavailable: string[] = [];
+    type Row = Record<string, unknown>;
+    const points = (rows: Row[], dateKey: string, valueKey: string): [string, number][] =>
+      rows.flatMap((row): [string, number][] => {
+        const d = row[dateKey], v = row[valueKey];
+        return typeof d === "string" && /^\d{4}-\d{2}-\d{2}/.test(d) &&
+          typeof v === "number" && Number.isFinite(v) && v > 0
+          ? [[d.slice(0, 10), v]] : [];
+      }).filter(([d]) => d >= startDate && d <= endDate).sort(([a], [b]) => a.localeCompare(b));
+    const windows = async (load: (a: string, b: string) => Promise<Row[]>): Promise<Row[]> => {
+      const rows: Row[] = [];
+      for (let a = startDate; a <= endDate;) {
+        const t = new Date(a + "T12:00:00Z");
+        t.setUTCDate(t.getUTCDate() + 30);
+        const b = t.toISOString().slice(0, 10);
+        const end = b < endDate ? b : endDate;
+        rows.push(...await load(a, end));
+        t.setTime(Date.parse(end + "T12:00:00Z") + 86400000);
+        a = t.toISOString().slice(0, 10);
+      }
+      return rows;
+    };
+    const optional = async (name: string, load: () => Promise<void>) => {
+      try { await load(); } catch { unavailable.push(name); }
+    };
+    await Promise.all([
+      optional("Sömn", async () => {
+        const nights = await windows(async (a,b) =>
+          (await garmin.getJson<Row[]>("/sleep-service/sleep/dailySleepSummariesByDate", {startDate:a,endDate:b})) ?? []);
+        const weeks = aggregate(nights.map(summarizeSleep), "week");
+        // Weekly dates may precede the first requested day by up to six days.
+        for (const [key, field] of [["sleep","sleepScore"],["night","avgHeartRate"]]) {
+          series[key] = weeks.flatMap((r): [string,number][] =>
+            typeof r.weekStarting === "string" && typeof r[field] === "number" && r[field] > 0
+              ? [[r.weekStarting,r[field]]] : []);
+        }
+      }),
+      optional("HRV", async () => {
+        const rows = await windows(async (a,b) =>
+          (await garmin.getJson<{hrvSummaries?: Row[]}>(`/hrv-service/hrv/daily/${a}/${b}`))?.hrvSummaries ?? []);
+        series.hrv = points(rows,"calendarDate","lastNightAvg");
+      }),
+      optional("Konditionsålder", async () => {
+        const row = await garmin.getJson<Row>(`/fitnessage-service/fitnessage/v2/${endDate}`, {fullHistoryScan:true});
+        if (row) series.age = points([row],"lastUpdated","fitnessAge");
+      }),
+      optional("Promenadpuls", async () => {
+        const rows: Row[] = [];
+        for (let start=0; start<1000; start+=100) {
+          const page = await garmin.getJson<Row[]>("/activitylist-service/activities/search/activities",
+            {start,limit:100,startDate,endDate,activityType:"walking",excludeChildren:true}) ?? [];
+          rows.push(...page);
+          if (page.length<100) break;
+          if (start===900) throw new Error("Activity limit reached");
+        }
+        const weeks = activityTotals(rows.map(r=>({...r,activityType:"walking"})), "week");
+        series.walk = weeks.filter(r=>r.sport==="walking").flatMap((r): [string,number][] =>
+          typeof r.weekStarting==="string" && typeof r.avgHeartRate==="number" && r.avgHeartRate>0
+            ? [[r.weekStarting,r.avgHeartRate]] : []);
+      }),
+    ]);
+    for (const [key, values] of Object.entries(series)) {
+      if (!values.length) { delete series[key]; unavailable.push(key); }
+    }
+    unavailable.push("VO₂max (separat import)");
+
     return Response.json(
       {
+        series,
+        unavailable,
         project: "Projekt 87",
         source: "Garmin Connect",
         updatedAt: new Date().toISOString(),
