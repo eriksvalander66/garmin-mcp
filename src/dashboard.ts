@@ -17,6 +17,37 @@ export async function handleDashboardApi(
     );
   }
 
+  if (new URL(request.url).searchParams.get("storage") === "1") {
+    const key = "projekt87:private:series:v1";
+    if (request.method === "GET") {
+      const stored = await env.OAUTH_KV.get(key, "json");
+      return Response.json(stored ?? {series:{}}, {headers});
+    }
+    if (request.method === "POST") {
+      if (request.headers.get("Origin") !== new URL(request.url).origin ||
+          !request.headers.get("Content-Type")?.startsWith("application/json")) {
+        return Response.json({error:"Invalid origin or content type"}, {status:403,headers});
+      }
+      const body = await request.text();
+      if (body.length > 2000000) return Response.json({error:"Too large"}, {status:413,headers});
+      try {
+        const input = JSON.parse(body).series;
+        const allowed = new Set("weight fat pct muscle skeletal simfat rhr walk stress steps energy sleep night vo2 age waist belly hrv bmr activecal".split(" "));
+        if (!input || typeof input !== "object" || Array.isArray(input)) throw Error();
+        const previous = await env.OAUTH_KV.get<{series:Record<string,[string,number][]>}>(key,"json");
+        const series = previous?.series ?? {};
+        for (const [k, rows] of Object.entries(input)) {
+          if (!allowed.has(k) || !Array.isArray(rows) || !rows.every(p => Array.isArray(p) && p.length===2 && typeof p[0]==="string" && /^\d{4}-\d{2}-\d{2}$/.test(p[0]) && Number.isFinite(Date.parse(p[0])) && new Date(p[0]).toISOString().slice(0,10)===p[0] && typeof p[1]==="number" && Number.isFinite(p[1]) && p[1]>=0)) throw Error();
+          series[k] = [...new Map<string,number>([...(series[k]??[]), ...rows as [string,number][]])].sort(([a],[b])=>a.localeCompare(b));
+        }
+        await env.OAUTH_KV.put(key,JSON.stringify({series}));
+        return Response.json({series},{headers});
+      } catch {
+        return Response.json({error:"Storage update failed"},{status:400,headers});
+      }
+    }
+  }
+
   if (request.method !== "GET") {
     return Response.json(
       { error: "Method not allowed" },
@@ -105,7 +136,7 @@ export async function handleDashboardApi(
           (await garmin.getJson<Row[]>("/sleep-service/sleep/dailySleepSummariesByDate", {startDate:a,endDate:b})) ?? []);
         const weeks = aggregate(nights.map(summarizeSleep), "week");
         // Weekly dates may precede the first requested day by up to six days.
-        for (const [key, field] of [["sleep","sleepScore"],["night","avgHeartRate"]]) {
+        for (const [key, field] of [["sleep","sleepScore"],["night","avgHeartRate"]] as const) {
           series[key] = weeks.flatMap((r): [string,number][] =>
             typeof r.weekStarting === "string" && typeof r[field] === "number" && r[field] > 0
               ? [[r.weekStarting,r[field]]] : []);
@@ -138,7 +169,7 @@ export async function handleDashboardApi(
     for (const [key, values] of Object.entries(series)) {
       if (!values.length) { delete series[key]; unavailable.push(key); }
     }
-    unavailable.push("VO₂max (separat import)");
+
 
     return Response.json(
       {
