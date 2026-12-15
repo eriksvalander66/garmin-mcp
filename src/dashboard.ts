@@ -136,7 +136,7 @@ export async function handleDashboardApi(
           (await garmin.getJson<Row[]>("/sleep-service/sleep/dailySleepSummariesByDate", {startDate:a,endDate:b})) ?? []);
         const weeks = aggregate(nights.map(summarizeSleep), "week");
         // Weekly dates may precede the first requested day by up to six days.
-        for (const [key, field] of [["sleep","sleepScore"],["night","avgHeartRate"]]) {
+        for (const [key, field] of [["sleep","sleepScore"],["night","avgHeartRate"]] as const) {
           series[key] = weeks.flatMap((r): [string,number][] =>
             typeof r.weekStarting === "string" && typeof r[field] === "number" && r[field] > 0
               ? [[r.weekStarting,r[field]]] : []);
