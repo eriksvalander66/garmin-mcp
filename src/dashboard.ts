@@ -32,7 +32,7 @@ export async function handleDashboardApi(
       if (body.length > 2000000) return Response.json({error:"Too large"}, {status:413,headers});
       try {
         const input = JSON.parse(body).series;
-        const allowed = new Set("weight fat pct muscle skeletal simfat rhr walk stress steps energy sleep night vo2 age waist belly hrv bmr activecal".split(" "));
+        const allowed = new Set("weight fat pct muscle skeletal tbw ecw icw ecwr simfat rhr walk stress steps energy sleep night vo2 age waist belly hrv bmr activecal".split(" "));
         if (!input || typeof input !== "object" || Array.isArray(input)) throw Error();
         const previous = await env.OAUTH_KV.get<{series:Record<string,[string,number][]>}>(key,"json");
         const series = previous?.series ?? {};
